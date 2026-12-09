@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { BookmarkCheck } from "lucide-react";
 import { PageIntro, useAquaRole } from "@/components/aqualedger/app-shell";
 import { UniversalAreaDepthForecast } from "@/components/aqualedger/depth-infographics";
+import { SubsurfaceChannelProfile } from "@/components/aqualedger/subsurface-channel-profile";
 import { tr, useLanguage } from "@/components/aqualedger/language-toggle";
 import {
   readPublicAreaSourceTrends,
@@ -63,6 +64,9 @@ export default function ForecastPage() {
         isSignedIn={isSignedIn}
         loading={loading}
       />
+      <div className="mt-6">
+        <SubsurfaceChannelProfile />
+      </div>
     </>
   );
 }
