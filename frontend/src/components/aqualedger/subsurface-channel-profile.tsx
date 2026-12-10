@@ -163,10 +163,10 @@ export function SubsurfaceChannelProfile({
   const { profile } = prediction;
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
-        <div>
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800">
+    <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5 dark:border-white/15 dark:bg-[#0c1b1f]">
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4 dark:border-white/10">
+        <div className="min-w-0 flex-1">
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800 dark:bg-teal-500/15 dark:text-teal-300">
             <Layers size={13} />
             {tr(
               lang,
@@ -174,10 +174,10 @@ export function SubsurfaceChannelProfile({
               "کثیر الجہتی زیرِ زمین پانی کے چینلز کی ذہانت"
             )}
           </div>
-          <h2 className="mt-2 text-lg font-bold text-slate-900">
+          <h2 className="mt-2 text-lg font-bold text-slate-900 dark:text-white">
             {tr(lang, "Subsurface Water Channel Profile", "زیرِ زمین پانی کے چینلز کا پروفائل")} — {profile.district}
           </h2>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
             {tr(
               lang,
               `Dynamic depth bands & potability derived from ${profile.district}'s observed water table (Median ${profile.observedMedianDepthFt} ft · P75 ${profile.observedP75DepthFt} ft), PCRWR, MICS, GRACE & CHIRPS data.`,
@@ -186,14 +186,14 @@ export function SubsurfaceChannelProfile({
           </p>
         </div>
 
-        <div className="flex flex-col gap-1">
-          <label className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+        <div className="flex w-full flex-col gap-1 sm:w-auto">
+          <label className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
             {tr(lang, "District", "ضلع")}
           </label>
           <select
             value={district}
             onChange={(e) => setDistrict(e.target.value)}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-800 focus:border-teal-600 focus:outline-none"
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-800 focus:border-teal-600 focus:outline-none sm:w-auto dark:border-white/15 dark:bg-white/5 dark:text-white"
           >
             {ALL_DISTRICTS.map((d) => (
               <option key={d} value={d}>
@@ -453,7 +453,7 @@ export function SubsurfaceChannelProfile({
                         />
                       </div>
                     </div>
-                    <div className="flex items-center justify-end text-right text-slate-700">
+                    <div className="flex items-center text-slate-700 sm:justify-end sm:text-right">
                       <span>
                         {tr(lang, "Treatment:", "علاج:")} <strong>{ch.recommendedTreatment}</strong>
                       </span>
