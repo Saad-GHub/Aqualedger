@@ -17,8 +17,13 @@ export function screenWaterReport(report: CommunityWaterReport) {
   };
 
   const ecoli = (values["E. coli"] ?? "").trim().toLowerCase();
-  if (ecoli && !["not detected", "absent", "negative", "0", "none"].includes(ecoli) && !ecoli.includes("not detected")) {
-    flags.push({ label: "E. coli", detail: `Reported result: ${values["E. coli"]} (should not be detected in a 100 mL sample)`, kind: "health" });
+  const ecoliDetected = Boolean(ecoli && !["not detected", "absent", "negative", "0", "none"].includes(ecoli) && !ecoli.includes("not detected"));
+  if (ecoliDetected) {
+    const parsedDepthM = numeric(report.depth);
+    const deepWellNote = parsedDepthM !== null && parsedDepthM >= 45
+      ? " — deep well (>45 m / 150 ft) indicates possible damaged casing or surface seepage"
+      : "";
+    flags.push({ label: "E. coli", detail: `Reported result: ${values["E. coli"]} (should not be detected in a 100 mL sample${deepWellNote})`, kind: "health" });
   }
   check("Arsenic", (value) => value > 10, (value) => `${value} µg/L exceeds the 10 µg/L guideline`, "health");
   check("Nitrate", (value) => value > 50, (value) => `${value} mg/L exceeds the 50 mg/L guideline`, "health");

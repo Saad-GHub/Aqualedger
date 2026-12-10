@@ -58,6 +58,7 @@ import type {
 import {
   aggregateMonthlyDepths,
   aggregateSourceMonthlyDepths,
+  analyzeDepthChannelShift,
   computeAreaDepthBenchmark,
   evaluateSourceCondition,
   forecastDepthForHorizon,
@@ -675,8 +676,8 @@ export function FarmerDepthWorkspace({
 
   const activeMonthly = activeSource ? sourceMonthly : areaMonthly;
   const projection = useMemo(
-    () => forecastDepthForHorizon(activeMonthly, horizon),
-    [activeMonthly, horizon]
+    () => forecastDepthForHorizon(activeMonthly, horizon, undefined, undefined, activeArea),
+    [activeMonthly, horizon, activeArea]
   );
 
   const latestReport = activeSource?.reports[0];
@@ -696,6 +697,7 @@ export function FarmerDepthWorkspace({
         areaBenchmark,
         riskLevel: latestReport?.riskLevel ?? latestScreening?.riskLevel,
         flags: latestScreening?.flags,
+        areaOrAddress: activeArea || latestReport?.address || "",
       }),
     [
       currentDepthM,
@@ -704,6 +706,16 @@ export function FarmerDepthWorkspace({
       latestReport?.riskLevel,
       latestScreening,
     ]
+  );
+
+  const channelShift = useMemo(
+    () =>
+      analyzeDepthChannelShift(
+        activeArea || latestReport?.address || "",
+        Number.isFinite(currentDepthM) ? currentDepthM : null,
+        projection?.projectedDepth ?? null
+      ),
+    [activeArea, latestReport?.address, currentDepthM, projection]
   );
 
   const toneBadge =
@@ -875,6 +887,20 @@ export function FarmerDepthWorkspace({
             </p>
           </div>
         </div>
+
+        {channelShift && (
+          <div className="mt-3 rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-3 text-xs text-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <strong className="text-teal-900">
+                {tr(lang, "Underground Channel Status:", "زیرِ زمین پانی کا چینل:")} {channelShift.currentChannelLabel} ({channelShift.currentPotability}/100)
+              </strong>
+              <span className="rounded-md bg-white px-2 py-0.5 font-semibold text-teal-800">
+                {tr(lang, "Safe Zone:", "محفوظ گہرائی:")} {channelShift.recommendedDepthRangeFt} ft
+              </span>
+            </div>
+            <p className="mt-1 text-slate-700">{channelShift.summary}</p>
+          </div>
+        )}
 
         {districtIntel && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/90 px-4 py-3 text-xs dark:border-white/15 dark:bg-[#0c1b1f]">
@@ -1134,10 +1160,12 @@ export function UniversalAreaDepthForecast({
   publicTrends,
   isSignedIn,
   loading = false,
+  onActiveAreaChange,
 }: {
   publicTrends: PublicAreaSourceTrend[];
   isSignedIn: boolean;
   loading?: boolean;
+  onActiveAreaChange?: (area: string) => void;
 }) {
   const lang = useLanguage();
   const [horizon, setHorizon] = useState(6);
@@ -1187,7 +1215,7 @@ export function UniversalAreaDepthForecast({
         }));
       const monthly = aggregateMonthlyDepths(inputs, areaKey, "All sources");
       const areaAvgDepth = benchmark.averageDepthM ?? monthly.at(-1)?.depth ?? null;
-      const projection = forecastDepthForHorizon(monthly, horizon, areaAvgDepth);
+      const projection = forecastDepthForHorizon(monthly, horizon, areaAvgDepth, undefined, areaKey);
       const rowsForArea = publicTrends.filter((row) => row.areaKey === areaKey);
       const totalHigh = rowsForArea.reduce((s, r) => s + r.highCount, 0);
       const totalMod = rowsForArea.reduce((s, r) => s + r.moderateCount, 0);
@@ -1200,6 +1228,7 @@ export function UniversalAreaDepthForecast({
         slopePerMonth: projection?.slopePerMonth ?? null,
         areaBenchmark: benchmark,
         riskLevel: areaRiskLevel,
+        areaOrAddress: areaKey,
       });
 
       return {
@@ -1216,6 +1245,10 @@ export function UniversalAreaDepthForecast({
     areaSummaries.some((a) => a.areaKey === selectedAreaKey)
       ? selectedAreaKey
       : areaSummaries[0]?.areaKey ?? "";
+
+  useEffect(() => {
+    if (activeArea && onActiveAreaChange) onActiveAreaChange(activeArea);
+  }, [activeArea, onActiveAreaChange]);
 
   const activeBenchmark = useMemo(
     () =>
@@ -1252,7 +1285,7 @@ export function UniversalAreaDepthForecast({
       : (activeBenchmark.sameSourceAverageM ?? areaMonthly.at(-1)?.depth ?? activeBenchmark.averageDepthM);
 
   const projection = useMemo(
-    () => forecastDepthForHorizon(areaMonthly, horizon, currentDepthM, selectedSourceType),
+    () => forecastDepthForHorizon(areaMonthly, horizon, currentDepthM, selectedSourceType, activeArea),
     [areaMonthly, horizon, currentDepthM, selectedSourceType]
   );
 
@@ -1276,8 +1309,19 @@ export function UniversalAreaDepthForecast({
         slopePerMonth: projection?.slopePerMonth ?? null,
         areaBenchmark: activeBenchmark,
         riskLevel: activeRiskLevel,
+        areaOrAddress: activeArea,
       }),
     [currentDepthM, projection, activeBenchmark, activeRiskLevel]
+  );
+
+  const universalChannelShift = useMemo(
+    () =>
+      analyzeDepthChannelShift(
+        activeArea,
+        currentDepthM ?? null,
+        projection?.projectedDepth ?? null
+      ),
+    [activeArea, currentDepthM, projection]
   );
 
   const toneBadge =
@@ -1535,6 +1579,20 @@ export function UniversalAreaDepthForecast({
               </p>
             </div>
           </div>
+
+          {universalChannelShift && (
+            <div className="mb-4 rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-3 text-xs text-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <strong className="text-teal-900">
+                  {tr(lang, "Aquifer Channel:", "زیرِ زمین چینل:")} {universalChannelShift.currentChannelLabel} ({universalChannelShift.currentPotability}/100)
+                </strong>
+                <span className="rounded-md bg-white px-2 py-0.5 font-semibold text-teal-800">
+                  {tr(lang, "Recommended Safe Zone:", "محفوظ بورنگ گہرائی:")} {universalChannelShift.recommendedDepthRangeFt} ft
+                </span>
+              </div>
+              <p className="mt-1 text-slate-700">{universalChannelShift.summary}</p>
+            </div>
+          )}
 
           {loading && !publicTrends.length ? (
             <div className="h-64 animate-pulse rounded-2xl bg-slate-100" />

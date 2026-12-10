@@ -10,6 +10,8 @@ import { computeAreaConditions, forecastGraceStorage, formatAxisDepthMetersAndFe
 import { SourceTypeDepthPanel, TopAreasDepthPanel } from "@/components/aqualedger/depth-infographics";
 import waterLevelByYear from "@/data/punjab-water-level-by-year.json";
 import { getProvinceDrivers, GRACE_PROVINCE_SERIES } from "@/lib/district-intelligence";
+import aquiferData from "@/data/aquifer-channels.json";
+import type { DistrictAquiferProfile } from "@/lib/aquifer-channels";
 import { StatValue } from "@/components/aqualedger/animated-number";
 import { DepthGauge } from "@/components/aqualedger/depth-gauge";
 import { tr, useLanguage } from "@/components/aqualedger/language-toggle";
@@ -18,6 +20,8 @@ import { depthM } from "@/lib/units";
 
 const wellSummary = waterLevelByYear.summary;
 const deepeningShare = Math.round((wellSummary.deepening / wellSummary.trendWells) * 100);
+const aquiferProfiles = Object.values(aquiferData as Record<string, DistrictAquiferProfile>);
+const crossContamDistricts = aquiferProfiles.filter((p) => p.crossContaminationRisk >= 45).length;
 
 const numeric = (value?: string) => { const parsed = Number.parseFloat(value ?? ""); return Number.isFinite(parsed) ? parsed : null; };
 const areaFor = (address: string) => {
@@ -37,6 +41,7 @@ export default function Home() {
   const [reportLoadError, setReportLoadError] = useState("");
   const [areaRiskSetupError, setAreaRiskSetupError] = useState("");
   const [trendInterval, setTrendInterval] = useState<"day" | "month" | "year">("month");
+  const [trendWindow, setTrendWindow] = useState<string>("90m-8m");
   const [graceProvince, setGraceProvince] = useState<string>("Pakistan");
   const [graceHorizon, setGraceHorizon] = useState<12 | 60 | 120 | 180>(180);
   const [loading, setLoading] = useState(true);
@@ -137,29 +142,110 @@ export default function Home() {
     { id: "avg-depth", title: tr(lang, "Average Depth", "اوسط گہرائی"), value: isInitialLoading ? "" : avgDepthStr, icon: Activity, note: tr(lang, "Mean depth below ground", "زمین کے نیچے اوسط سطح"), tone: "bg-violet-50 text-violet-600 ring-violet-100" },
     { id: "critical", title: tr(lang, "Critical Areas", "تشویشناک علاقے"), value: isInitialLoading ? "" : `${highCount} / ${totalAreasCount}`, icon: AlertTriangle, note: isInitialLoading ? tr(lang, "Loading districts…", "اضلاع لوڈ ہو رہے ہیں…") : tr(lang, `${moderateCount} moderate · Click to view map`, `${moderateCount} درمیانے · نقشہ دیکھنے کے لیے کلک کریں`), tone: "bg-red-50 text-red-600 ring-red-100", href: "/map?severity=critical" },
   ];
-  const trendGroups = communityReports.reduce<Record<string, { total: number; count: number }>>((groups, report) => {
-    const depth = numeric(report.depth);
-    const date = report.sampleDate ?? "";
-    const year = Number(date.slice(0, 4));
-    if (depth === null || !/^\d{4}-\d{2}-\d{2}$/.test(date) || year < 1970 || year > new Date().getFullYear() + 1) return groups;
-    const period = trendInterval === "day" ? date : trendInterval === "month" ? date.slice(0, 7) : date.slice(0, 4);
-    const group = groups[period] ??= { total: 0, count: 0 };
-    group.total += depth * (report.aggregateCount ?? 1);
-    group.count += report.aggregateCount ?? 1;
+  const windowPresets: Record<
+    "day" | "month" | "year",
+    { id: string; labelEn: string; labelUr: string; days: number | null; stepDays: number }[]
+  > = {
+    day: [
+      { id: "90d-15d", labelEn: "90d (15d)", labelUr: "90 دن", days: 90, stepDays: 15 },
+      { id: "365d-30d", labelEn: "1y (30d)", labelUr: "1 سال", days: 365, stepDays: 30 },
+      { id: "1095d-90d", labelEn: "3y (90d)", labelUr: "3 سال", days: 1095, stepDays: 90 },
+      { id: "1825d-90d", labelEn: "5y (90d)", labelUr: "5 سال", days: 1825, stepDays: 90 },
+      { id: "2920d-120d", labelEn: "8y (120d)", labelUr: "8 سال", days: 2920, stepDays: 120 },
+      { id: "5475d-180d", labelEn: "15y (180d)", labelUr: "15 سال", days: 5475, stepDays: 180 },
+      { id: "9125d-180d", labelEn: "25y (180d)", labelUr: "25 سال", days: 9125, stepDays: 180 },
+      { id: "12775d-270d", labelEn: "35y (270d)", labelUr: "35 سال", days: 12775, stepDays: 270 },
+      { id: "all-d", labelEn: "All Days", labelUr: "تمام دن", days: null, stepDays: 1 },
+    ],
+    month: [
+      { id: "12m-1m", labelEn: "12m (1m)", labelUr: "12 ماہ", days: 365, stepDays: 30 },
+      { id: "24m-2m", labelEn: "24m (2m)", labelUr: "24 ماہ", days: 730, stepDays: 60 },
+      { id: "36m-3m", labelEn: "36m (3m)", labelUr: "36 ماہ", days: 1095, stepDays: 90 },
+      { id: "60m-6m", labelEn: "60m (6m)", labelUr: "60 ماہ", days: 1825, stepDays: 180 },
+      { id: "90m-8m", labelEn: "90m (8m)", labelUr: "90 ماہ", days: 2738, stepDays: 243 },
+      { id: "120m-8m", labelEn: "120m (8m)", labelUr: "120 ماہ", days: 3650, stepDays: 243 },
+      { id: "180m-12m", labelEn: "180m (12m)", labelUr: "180 ماہ", days: 5475, stepDays: 365 },
+      { id: "240m-12m", labelEn: "240m (12m)", labelUr: "240 ماہ", days: 7300, stepDays: 365 },
+      { id: "300m-15m", labelEn: "300m (15m)", labelUr: "300 ماہ", days: 9125, stepDays: 456 },
+      { id: "360m-18m", labelEn: "360m (18m)", labelUr: "360 ماہ", days: 10950, stepDays: 548 },
+      { id: "420m-24m", labelEn: "420m (24m)", labelUr: "420 ماہ", days: 12775, stepDays: 730 },
+      { id: "all-m", labelEn: "All Months", labelUr: "تمام مہینے", days: null, stepDays: 30 },
+    ],
+    year: [
+      { id: "5y-1y", labelEn: "5y (1y)", labelUr: "5 سال", days: 1825, stepDays: 365 },
+      { id: "10y-1y", labelEn: "10y (1y)", labelUr: "10 سال", days: 3650, stepDays: 365 },
+      { id: "15y-1y", labelEn: "15y (1y)", labelUr: "15 سال", days: 5475, stepDays: 365 },
+      { id: "25y-2y", labelEn: "25y (2y)", labelUr: "25 سال", days: 9125, stepDays: 730 },
+      { id: "35y-3y", labelEn: "35y (3y)", labelUr: "35 سال", days: 12775, stepDays: 1095 },
+      { id: "all-y", labelEn: "All Years", labelUr: "تمام سال", days: null, stepDays: 365 },
+    ],
+  };
+
+  const activePreset =
+    windowPresets[trendInterval].find((p) => p.id === trendWindow) ??
+    windowPresets[trendInterval][trendInterval === "day" ? 2 : trendInterval === "month" ? 4 : 5];
+
+  const datedReports = communityReports
+    .map((report) => {
+      const depth = numeric(report.depth);
+      const date = report.sampleDate ?? "";
+      const year = Number(date.slice(0, 4));
+      if (depth === null || !/^\d{4}-\d{2}-\d{2}$/.test(date) || year < 1970 || year > new Date().getFullYear() + 1) {
+        return null;
+      }
+      const ts = new Date(`${date}T00:00:00`).getTime();
+      if (!Number.isFinite(ts)) return null;
+      return { depth, date, ts, count: report.aggregateCount ?? 1 };
+    })
+    .filter((item): item is { depth: number; date: string; ts: number; count: number } => item !== null);
+
+  const maxReportTs = datedReports.reduce((max, item) => Math.max(max, item.ts), 0);
+  const DAY_MS = 86_400_000;
+  const minWindowTs = activePreset.days !== null ? maxReportTs - activePreset.days * DAY_MS : 0;
+
+  const trendGroups = datedReports.reduce<Record<number, { total: number; count: number; minTs: number; maxTs: number }>>((groups, item) => {
+    if (item.ts < minWindowTs) return groups;
+    let bucketTs: number;
+    if (activePreset.stepDays <= 1) {
+      bucketTs = item.ts;
+    } else if (trendInterval === "year" && activePreset.stepDays === 365) {
+      bucketTs = new Date(`${item.date.slice(0, 4)}-01-01T00:00:00`).getTime();
+    } else if (trendInterval === "month" && activePreset.stepDays === 30) {
+      bucketTs = new Date(`${item.date.slice(0, 7)}-01T00:00:00`).getTime();
+    } else {
+      const stepMs = activePreset.stepDays * DAY_MS;
+      const anchor = activePreset.days !== null ? minWindowTs : 0;
+      const idx = Math.floor((item.ts - anchor) / stepMs);
+      bucketTs = anchor + idx * stepMs;
+    }
+    const group = (groups[bucketTs] ??= { total: 0, count: 0, minTs: item.ts, maxTs: item.ts });
+    group.total += item.depth * item.count;
+    group.count += item.count;
+    group.minTs = Math.min(group.minTs, item.ts);
+    group.maxTs = Math.max(group.maxTs, item.ts);
     return groups;
   }, {});
+
   const trendData = Object.entries(trendGroups)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([period, values]) => {
-      const iso = trendInterval === "day" ? `${period}T00:00:00` : trendInterval === "month" ? `${period}-01T00:00:00` : `${period}-01-01T00:00:00`;
-      const ts = new Date(iso).getTime();
+    .map(([tsStr, values]) => {
+      const ts = Number(tsStr);
+      const startD = new Date(values.minTs);
+      const endD = new Date(values.maxTs);
+      const fmt = (d: Date) =>
+        trendInterval === "year"
+          ? String(d.getFullYear())
+          : trendInterval === "month"
+            ? d.toLocaleDateString("en-US", { month: "short", year: "numeric" })
+            : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+      const period = fmt(startD) === fmt(endD) ? fmt(startD) : `${fmt(startD)} – ${fmt(endD)}`;
       return {
         period,
-        ts: Number.isFinite(ts) ? ts : 0,
+        ts,
         averageDepth: meanDepth(values.total, values.count) ?? 0,
         readings: values.count,
       };
-    });
+    })
+    .sort((a, b) => a.ts - b.ts);
 
   return <>
     <section className="aqua-hero relative overflow-hidden rounded-3xl p-5 text-white shadow-lg sm:p-8">
@@ -170,12 +256,12 @@ export default function Home() {
       </div>
     </section>
     <div className="aqua-stats grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">{dashboardStats.map((stat) => { const card = <div className="glass glass-lift group h-full rounded-3xl p-4 sm:p-5"><div className="flex items-start justify-between gap-3"><p className="text-[13px] font-medium leading-5 text-slate-500 sm:text-sm">{stat.title}</p>{stat.id === "avg-depth" && !isInitialLoading && avgDepthM !== null ? <DepthGauge depthM={avgDepthM} size="md" className="mr-1" /> : <div className={`rounded-2xl p-2.5 ring-1 transition duration-300 group-hover:scale-110 ${stat.tone}`}><stat.icon size={19}/></div>}</div><p className="tabular font-display mt-3 text-2xl font-bold tracking-tight text-slate-900 sm:text-[32px]">{isInitialLoading ? <span className="inline-block h-7 w-20 animate-pulse rounded-lg bg-slate-200/80 dark:bg-slate-200" /> : <StatValue value={stat.value} />}</p><p className="mt-1.5 flex items-center gap-1.5 text-xs text-slate-400"><span className="h-1.5 w-1.5 min-h-[6px] min-w-[6px] flex-none rounded-full bg-emerald-500"/>{stat.note}</p></div>; return "href" in stat && stat.href ? <Link key={stat.id} href={stat.href} className="block">{card}</Link> : <div key={stat.id}>{card}</div>; })}</div>
-    <Panel title={tr(lang, "Groundwater Depth Trends", "زمینی پانی کی گہرائی کے رجحانات")} description={tr(lang, "Reported source depth below ground, grouped by sample day, month or year", "دن، مہینے یا سال کے حساب سے زمین کے نیچے پانی کی اوسط گہرائی")}><div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div className="glass relative inline-flex rounded-2xl p-1" aria-label="Trend time interval">{(["day", "month", "year"] as const).map((interval) => <button key={interval} type="button" aria-pressed={trendInterval === interval} onClick={() => setTrendInterval(interval)} className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold capitalize transition duration-300 ${trendInterval === interval ? "bg-teal-600 text-white shadow-[0_6px_16px_-6px_rgb(20_184_166/0.8)]" : "text-slate-600 hover:text-slate-900 dark:text-white/80 dark:hover:text-white"}`}>{interval === "day" ? tr(lang, "Days", "دن") : interval === "month" ? tr(lang, "Months", "مہینے") : tr(lang, "Years", "سال")}</button>)}</div><span className="rounded-full bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-700">{isInitialLoading ? tr(lang, "Loading…", "لوڈ ہو رہا ہے…") : tr(lang, `${trendData.reduce((sum, item) => sum + item.readings, 0)} readings · ${trendData.length} ${trendInterval === "day" ? "days" : trendInterval === "month" ? "months" : "years"}`, `${trendData.reduce((sum, item) => sum + item.readings, 0)} ریڈنگز · ${trendData.length} ${trendInterval === "day" ? "دن" : trendInterval === "month" ? "مہینے" : "سال"}`)}</span></div>{isInitialLoading ? <div className="h-80 animate-pulse rounded-2xl bg-slate-100" /> : trendData.length ? <><div className="h-80 w-full"><ResponsiveContainer width="100%" height="100%"><AreaChart data={trendData} margin={{ top: 18, right: 16, left: 4, bottom: 20 }}><defs><linearGradient id="depthFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#14b8a6" stopOpacity={0.28}/><stop offset="100%" stopColor="#14b8a6" stopOpacity={0}/></linearGradient></defs><CartesianGrid stroke="#e2e8f0" strokeDasharray="4 4" vertical={false}/><XAxis dataKey="ts" type="number" scale="time" domain={["dataMin", "dataMax"]} height={28} minTickGap={48} tickLine={false} axisLine={false} tick={{ fill: "#94a3b8", fontSize: 11 }} tickFormatter={(ts) => { const d = new Date(Number(ts)); if (Number.isNaN(d.getTime())) return String(ts); if (trendInterval === "year") return String(d.getFullYear()); if (trendInterval === "month") return d.toLocaleDateString("en-US", { month: "short", year: "numeric" }); return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); }}/><YAxis width={82} tickFormatter={(v) => formatAxisDepthMetersAndFeet(Number(v))} tickLine={false} axisLine={false} tick={{ fill: "#94a3b8", fontSize: 11 }}/><Tooltip separator=": " cursor={{ stroke: "#94a3b8", strokeDasharray: "4 4" }} formatter={(value, _name, item) => [`${formatDepthMetersAndFeet(Number(value))} average depth · ${item.payload.readings} reading${item.payload.readings === 1 ? "" : "s"}`, tr(lang, "Source depth", "ذریعہ کی گہرائی")]} labelFormatter={(_label, payload) => { const p = payload?.[0]?.payload?.period; return `${trendInterval === "day" ? tr(lang, "Day", "دن") : trendInterval === "month" ? tr(lang, "Month", "مہینہ") : tr(lang, "Year", "سال")}: ${p ?? ""}`; }}/><Area key={trendInterval} type="monotone" dataKey="averageDepth" name={tr(lang, "Average depth", "اوسط گہرائی")} stroke="#14b8a6" strokeWidth={2.5} fill="url(#depthFill)" dot={false} activeDot={{ r: 6, fill: "#14b8a6", stroke: "white", strokeWidth: 2 }} animationDuration={1400} animationEasing="ease-out"/></AreaChart></ResponsiveContainer></div><p className={`mt-3 rounded-lg p-3 text-xs leading-5 ${trendData.length < 2 ? "bg-amber-50 text-amber-800" : "text-slate-400"}`}>{trendData.length < 2 ? tr(lang, `Only ${trendData.length} ${trendInterval} with readings so far. A trend line needs at least 2 different periods.`, `اب تک صرف ${trendData.length} مدت کی ریڈنگز ہیں۔ رجحان کی لائن کے لیے کم از کم 2 مختلف ادوار درکار ہیں۔`) : tr(lang, "Hover over the line to inspect a reading. Each point is the period average; different locations and source types may not be directly comparable.", "ریڈنگ دیکھنے کے لیے لائن پر ہوور کریں۔ ہر نقطہ اس مدت کی اوسط کو ظاہر کرتا ہے۔")}</p></> : <div className="flex h-80 items-center justify-center rounded-2xl bg-slate-50 p-6 text-center text-sm text-slate-500">{tr(lang, "No reports with both a source depth and sample date to show in this view.", "اس ویو میں دکھانے کے لیے گہرائی اور تاریخ والی کوئی رپورٹ موجود نہیں۔")}</div>}</Panel>
+    <Panel title={tr(lang, "Groundwater Depth Trends", "زمینی پانی کی گہرائی کے رجحانات")} description={tr(lang, "Reported source depth below ground, grouped dynamically by time window and step interval", "منتخب وقت اور وقفے کے حساب سے زمین کے نیچے پانی کی اوسط گہرائی")}><div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div className="flex min-w-0 max-w-full flex-wrap items-center gap-2"><div className="glass relative inline-flex shrink-0 rounded-2xl p-1" aria-label="Trend time interval">{(["day", "month", "year"] as const).map((interval) => <button key={interval} type="button" aria-pressed={trendInterval === interval} onClick={() => { setTrendInterval(interval); setTrendWindow(interval === "day" ? "1095d-90d" : interval === "month" ? "90m-8m" : "all-y"); }} className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold capitalize transition duration-300 ${trendInterval === interval ? "bg-teal-600 text-white shadow-[0_6px_16px_-6px_rgb(20_184_166/0.8)]" : "text-slate-600 hover:text-slate-900 dark:text-white/80 dark:hover:text-white"}`}>{interval === "day" ? tr(lang, "Days", "دن") : interval === "month" ? tr(lang, "Months", "مہینے") : tr(lang, "Years", "سال")}</button>)}</div><div className="glass inline-flex max-w-full flex-nowrap overflow-x-auto rounded-2xl p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="group" aria-label="Time window and step">{windowPresets[trendInterval].map((p) => <button key={p.id} type="button" aria-pressed={activePreset.id === p.id} onClick={() => setTrendWindow(p.id)} className={`shrink-0 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${activePreset.id === p.id ? "bg-slate-800 text-white shadow-sm dark:bg-white dark:text-slate-900" : "text-slate-600 hover:text-slate-900 dark:text-white/80 dark:hover:text-white"}`}>{tr(lang, p.labelEn, p.labelUr)}</button>)}</div></div><span className="shrink-0 rounded-full bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-700">{isInitialLoading ? tr(lang, "Loading…", "لوڈ ہو رہا ہے…") : tr(lang, `${trendData.reduce((sum, item) => sum + item.readings, 0)} readings · ${trendData.length} intervals`, `${trendData.reduce((sum, item) => sum + item.readings, 0)} ریڈنگز · ${trendData.length} وقفے`)}</span></div>{isInitialLoading ? <div className="h-80 animate-pulse rounded-2xl bg-slate-100" /> : trendData.length ? <><div className="h-80 w-full"><ResponsiveContainer width="100%" height="100%"><AreaChart data={trendData} margin={{ top: 18, right: 16, left: 4, bottom: 20 }}><defs><linearGradient id="depthFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#14b8a6" stopOpacity={0.28}/><stop offset="100%" stopColor="#14b8a6" stopOpacity={0}/></linearGradient></defs><CartesianGrid stroke="#e2e8f0" strokeDasharray="4 4" vertical={false}/><XAxis dataKey="ts" type="number" scale="time" domain={["dataMin", "dataMax"]} height={28} minTickGap={48} tickLine={false} axisLine={false} tick={{ fill: "#94a3b8", fontSize: 11 }} tickFormatter={(ts) => { const d = new Date(Number(ts)); if (Number.isNaN(d.getTime())) return String(ts); if (trendInterval === "year") return String(d.getFullYear()); if (trendInterval === "month") return d.toLocaleDateString("en-US", { month: "short", year: "numeric" }); return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); }}/><YAxis width={82} tickFormatter={(v) => formatAxisDepthMetersAndFeet(Number(v))} tickLine={false} axisLine={false} tick={{ fill: "#94a3b8", fontSize: 11 }}/><Tooltip separator=": " cursor={{ stroke: "#94a3b8", strokeDasharray: "4 4" }} formatter={(value, _name, item) => [`${formatDepthMetersAndFeet(Number(value))} average depth · ${item.payload.readings} reading${item.payload.readings === 1 ? "" : "s"}`, tr(lang, "Source depth", "ذریعہ کی گہرائی")]} labelFormatter={(_label, payload) => { const p = payload?.[0]?.payload?.period; return `${trendInterval === "day" ? tr(lang, "Day", "دن") : trendInterval === "month" ? tr(lang, "Month", "مہینہ") : tr(lang, "Year", "سال")}: ${p ?? ""}`; }}/><Area key={trendInterval} type="monotone" dataKey="averageDepth" name={tr(lang, "Average depth", "اوسط گہرائی")} stroke="#14b8a6" strokeWidth={2.5} fill="url(#depthFill)" dot={false} activeDot={{ r: 6, fill: "#14b8a6", stroke: "white", strokeWidth: 2 }} animationDuration={1400} animationEasing="ease-out"/></AreaChart></ResponsiveContainer></div><p className={`mt-3 rounded-lg p-3 text-xs leading-5 ${trendData.length < 2 ? "bg-amber-50 text-amber-800" : "text-slate-400"}`}>{trendData.length < 2 ? tr(lang, `Only ${trendData.length} ${trendInterval} with readings so far. A trend line needs at least 2 different periods.`, `اب تک صرف ${trendData.length} مدت کی ریڈنگز ہیں۔ رجحان کی لائن کے لیے کم از کم 2 مختلف ادوار درکار ہیں۔`) : tr(lang, "Hover over the line to inspect a reading. Each point is the period average; different locations and source types may not be directly comparable.", "ریڈنگ دیکھنے کے لیے لائن پر ہوور کریں۔ ہر نقطہ اس مدت کی اوسط کو ظاہر کرتا ہے۔")}</p></> : <div className="flex h-80 items-center justify-center rounded-2xl bg-slate-50 p-6 text-center text-sm text-slate-500">{tr(lang, "No reports with both a source depth and sample date to show in this view.", "اس ویو میں دکھانے کے لیے گہرائی اور تاریخ والی کوئی رپورٹ موجود نہیں۔")}</div>}</Panel>
     <div className="grid gap-6 xl:grid-cols-5">
       <div className="xl:col-span-3">
         <SourceTypeDepthPanel trends={publicTrends} />
       </div>
-      <Panel className="xl:col-span-2" title={tr(lang, "Groundwater Status Overview", "زمینی پانی کی صورتحال کا جائزہ")} description={tr(lang, "Area-level groundwater status across monitored districts", "نگرانی شدہ اضلاع میں زمینی پانی کی سطح")}><div className="mb-4 flex items-center justify-between"><span className="inline-flex items-center gap-2 rounded-lg bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-700"><Sparkles size={15}/>{tr(lang, "Depth & trend monitoring", "گہرائی اور رجحان کی نگرانی")}</span><Gauge className="text-teal-600" size={21}/></div>{areaRiskSetupError ? <p className="rounded-xl bg-amber-50 p-4 text-xs leading-5 text-amber-800">{areaRiskSetupError}</p> : <div className="space-y-4">{[{ label: tr(lang, "High concern", "شدید تشویشناک"), value: highCount, color: "bg-red-500" }, { label: tr(lang, "Moderate concern", "درمیانی تشویش"), value: moderateCount, color: "bg-amber-400" }, { label: tr(lang, "Normal", "معمول کے مطابق"), value: normalCount, color: "bg-emerald-500" }, { label: tr(lang, "Areas monitored", "نگرانی شدہ علاقے"), value: areaRisks.length, color: "bg-teal-500" }].map((item) => <div key={item.label}><div className="mb-1.5 flex justify-between text-sm"><span className="text-slate-600">{item.label}</span><span className="font-semibold">{isInitialLoading ? "…" : item.value}</span></div><div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className={`aqua-grow h-full rounded-full ${item.color}`} style={{ width: `${areaRisks.length ? Math.min(100, item.value / areaRisks.length * 100) : 0}%` }}/></div></div>)}</div>}<div className="mt-5 rounded-2xl bg-teal-50 p-3 text-xs leading-5 text-teal-800"><AlertTriangle size={16} className="mb-1"/>{tr(lang, "Summaries reflect submitted groundwater depth readings and historical monitoring records.", "خلاصے جمع کرائی گئی گہرائی کی ریڈنگز اور تاریخی ریکارڈ پر مبنی ہیں۔")}</div></Panel>
+      <Panel className="xl:col-span-2" title={tr(lang, "Groundwater Status Overview", "زمینی پانی کی صورتحال کا جائزہ")} description={tr(lang, "Area-level groundwater status across monitored districts", "نگرانی شدہ اضلاع میں زمینی پانی کی سطح")}><div className="mb-4 flex items-center justify-between"><span className="inline-flex items-center gap-2 rounded-lg bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-700"><Sparkles size={15}/>{tr(lang, "Depth & trend monitoring", "گہرائی اور رجحان کی نگرانی")}</span><Gauge className="text-teal-600" size={21}/></div>{areaRiskSetupError ? <p className="rounded-xl bg-amber-50 p-4 text-xs leading-5 text-amber-800">{areaRiskSetupError}</p> : <div className="space-y-4">{[{ label: tr(lang, "High concern", "شدید تشویشناک"), value: highCount, color: "bg-red-500" }, { label: tr(lang, "Moderate concern", "درمیانی تشویش"), value: moderateCount, color: "bg-amber-400" }, { label: tr(lang, "Normal", "معمول کے مطابق"), value: normalCount, color: "bg-emerald-500" }, { label: tr(lang, "Areas monitored", "نگرانی شدہ علاقے"), value: areaRisks.length, color: "bg-teal-500" }].map((item) => <div key={item.label}><div className="mb-1.5 flex justify-between text-sm"><span className="text-slate-600">{item.label}</span><span className="font-semibold">{isInitialLoading ? "…" : item.value}</span></div><div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className={`aqua-grow h-full rounded-full ${item.color}`} style={{ width: `${areaRisks.length ? Math.min(100, item.value / areaRisks.length * 100) : 0}%` }}/></div></div>)}</div>}<div className="mt-5 rounded-2xl bg-teal-50 p-3 text-xs leading-5 text-teal-800"><AlertTriangle size={16} className="mb-1"/>{tr(lang, `Aquifer Channel Watch: ${crossContamDistricts} of ${aquiferProfiles.length} districts show elevated cross-contamination risk between shallow & deep channels.`, `زیرِ زمین چینل الرٹ: ${aquiferProfiles.length} میں سے ${crossContamDistricts} اضلاع میں اوپری اور گہرے چینل کے درمیان آلودگی کے اختلاط کا خطرہ ہے۔`)}</div></Panel>
     </div>
     <div className="grid gap-6 lg:grid-cols-2">
       <TopAreasDepthPanel trends={publicTrends} />

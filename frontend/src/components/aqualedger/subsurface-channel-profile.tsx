@@ -1,54 +1,60 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
   Droplets,
   Layers,
+  Save,
   ShieldAlert,
   Sparkles,
 } from "lucide-react";
 import aquiferData from "@/data/aquifer-channels.json";
 import {
+  findAquiferProfile,
   predictChannelRecommendation,
   type DistrictAquiferProfile,
   type LiveWaterMeasurements,
 } from "@/lib/aquifer-channels";
+import { getSupabaseBrowserClient } from "@/lib/community-water-reports";
+import { tr, useLanguage } from "@/components/aqualedger/language-toggle";
 
 const ALL_DISTRICTS = Object.keys(
   aquiferData as Record<string, DistrictAquiferProfile>
 ).sort((a, b) => a.localeCompare(b));
 
+const STRATA_OPTIONS = ["Sand", "Gravel", "Clay", "Silt", "Bedrock", "Mixed"] as const;
+
 function statusStyles(potability: number) {
   if (potability >= 70) {
     return {
       badge: "bg-emerald-100 text-emerald-800 border-emerald-200",
-      bar: "bg-emerald-500",
       card: "border-emerald-200 bg-emerald-50/40",
     };
   }
   if (potability >= 45) {
     return {
       badge: "bg-amber-100 text-amber-800 border-amber-200",
-      bar: "bg-amber-500",
       card: "border-amber-200 bg-amber-50/40",
     };
   }
   return {
     badge: "bg-rose-100 text-rose-800 border-rose-200",
-    bar: "bg-rose-500",
     card: "border-rose-200 bg-rose-50/40",
   };
 }
 
 export function SubsurfaceChannelProfile({
   initialDistrict = "Lahore",
+  externalArea,
   compact = false,
 }: {
   initialDistrict?: string;
+  externalArea?: string;
   compact?: boolean;
 }) {
+  const lang = useLanguage();
   const [district, setDistrict] = useState<string>(
     ALL_DISTRICTS.includes(initialDistrict) ? initialDistrict : ALL_DISTRICTS[0]
   );
@@ -56,6 +62,17 @@ export function SubsurfaceChannelProfile({
   const [tdsInput, setTdsInput] = useState<string>("");
   const [arsenicInput, setArsenicInput] = useState<string>("");
   const [ecoliState, setEcoliState] = useState<"auto" | "detected" | "absent">("auto");
+  const [strataType, setStrataType] = useState<(typeof STRATA_OPTIONS)[number]>("Sand");
+  const [savingLog, setSavingLog] = useState(false);
+  const [logStatus, setLogStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  useEffect(() => {
+    if (!externalArea) return;
+    const matched = findAquiferProfile(externalArea);
+    if (matched && ALL_DISTRICTS.includes(matched.district)) {
+      setDistrict(matched.district);
+    }
+  }, [externalArea]);
 
   const prediction = useMemo(() => {
     const parsedDepth = Number.parseFloat(depthInput);
@@ -75,6 +92,72 @@ export function SubsurfaceChannelProfile({
     });
   }, [district, depthInput, tdsInput, arsenicInput, ecoliState]);
 
+  async function saveBorewellLog() {
+    const parsedDepth = Number.parseFloat(depthInput);
+    if (!Number.isFinite(parsedDepth) || parsedDepth <= 0) {
+      setLogStatus({
+        ok: false,
+        msg: tr(
+          lang,
+          "Enter a valid Test Borewell Depth (ft) first to save a lithology log.",
+          "بورویل لاگ محفوظ کرنے کے لیے پہلے درست گہرائی (فٹ) درج کریں۔"
+        ),
+      });
+      return;
+    }
+
+    setSavingLog(true);
+    setLogStatus(null);
+    try {
+      const supabase = getSupabaseBrowserClient();
+      const parsedTds = Number.parseFloat(tdsInput);
+      const observedQuality =
+        ecoliState === "detected"
+          ? "Odor / Contaminated"
+          : Number.isFinite(parsedTds) && parsedTds >= 1500
+            ? "Saline / Unfit"
+            : Number.isFinite(parsedTds) && parsedTds >= 900
+              ? "Slightly Brackish"
+              : "Sweet / Drinkable";
+
+      const { error } = await supabase.from("borewell_lithology_logs").insert({
+        district,
+        drilled_depth_ft: parsedDepth,
+        water_strike_depth_ft: parsedDepth,
+        strata_type: strataType,
+        tds_mg_l: Number.isFinite(parsedTds) ? parsedTds : null,
+        observed_quality: observedQuality,
+        notes: prediction
+          ? `Matched channel: ${prediction.matchedChannel?.label ?? "—"} (${prediction.adjustedPotabilityScore}/100)`
+          : null,
+      });
+
+      if (error) throw error;
+      setLogStatus({
+        ok: true,
+        msg: tr(
+          lang,
+          `Saved ${district} borewell log (${parsedDepth} ft, ${strataType}) to Supabase.`,
+          `${district} کا بورویل لاگ (${parsedDepth} فٹ، ${strataType}) محفوظ ہو گیا۔`
+        ),
+      });
+    } catch (err) {
+      setLogStatus({
+        ok: false,
+        msg:
+          err instanceof Error
+            ? err.message
+            : tr(
+                lang,
+                "Could not save log. Ensure supabase/aquifer-channels.sql has been run.",
+                "لاگ محفوظ نہ ہو سکا۔ یقینی بنائیں کہ supabase/aquifer-channels.sql رن ہو چکی ہے۔"
+              ),
+      });
+    } finally {
+      setSavingLog(false);
+    }
+  }
+
   if (!prediction) return null;
 
   const { profile } = prediction;
@@ -85,21 +168,27 @@ export function SubsurfaceChannelProfile({
         <div>
           <div className="inline-flex items-center gap-1.5 rounded-full bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800">
             <Layers size={13} />
-            Multi-Layer Aquifer & Water Channel Intelligence
+            {tr(
+              lang,
+              "Multi-Layer Aquifer & Water Channel Intelligence",
+              "کثیر الجہتی زیرِ زمین پانی کے چینلز کی ذہانت"
+            )}
           </div>
           <h2 className="mt-2 text-lg font-bold text-slate-900">
-            Subsurface Water Channel Profile — {profile.district}
+            {tr(lang, "Subsurface Water Channel Profile", "زیرِ زمین پانی کے چینلز کا پروفائل")} — {profile.district}
           </h2>
           <p className="text-xs text-slate-500">
-            Dynamic depth bands & potability derived from {profile.district}&apos;s
-            observed water table (Median {profile.observedMedianDepthFt} ft · P75{" "}
-            {profile.observedP75DepthFt} ft), PCRWR, MICS, GRACE & CHIRPS data.
+            {tr(
+              lang,
+              `Dynamic depth bands & potability derived from ${profile.district}'s observed water table (Median ${profile.observedMedianDepthFt} ft · P75 ${profile.observedP75DepthFt} ft), PCRWR, MICS, GRACE & CHIRPS data.`,
+              `${profile.district} کے مشاہدہ شدہ آبی سطح (اوسط ${profile.observedMedianDepthFt} فٹ · P75 ${profile.observedP75DepthFt} فٹ)، PCRWR، MICS، GRACE اور CHIRPS ڈیٹا پر مبنی۔`
+            )}
           </p>
         </div>
 
         <div className="flex flex-col gap-1">
           <label className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            District
+            {tr(lang, "District", "ضلع")}
           </label>
           <select
             value={district}
@@ -116,10 +205,10 @@ export function SubsurfaceChannelProfile({
       </div>
 
       {/* On-Spot Borewell Depth & Live Parameter Inputs */}
-      <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl bg-slate-50 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl bg-slate-50 p-3.5 sm:grid-cols-2 lg:grid-cols-5">
         <div>
           <label className="block text-[11px] font-semibold text-slate-600">
-            Test Borewell Depth (ft)
+            {tr(lang, "Test Borewell Depth (ft)", "بورویل گہرائی (فٹ)")}
           </label>
           <input
             type="number"
@@ -132,7 +221,7 @@ export function SubsurfaceChannelProfile({
         </div>
         <div>
           <label className="block text-[11px] font-semibold text-slate-600">
-            Live TDS (mg/L)
+            {tr(lang, "Live TDS (mg/L)", "لائیو TDS (mg/L)")}
           </label>
           <input
             type="number"
@@ -145,7 +234,7 @@ export function SubsurfaceChannelProfile({
         </div>
         <div>
           <label className="block text-[11px] font-semibold text-slate-600">
-            Live Arsenic (µg/L)
+            {tr(lang, "Live Arsenic (µg/L)", "لائیو آرسینک (µg/L)")}
           </label>
           <input
             type="number"
@@ -158,7 +247,7 @@ export function SubsurfaceChannelProfile({
         </div>
         <div>
           <label className="block text-[11px] font-semibold text-slate-600">
-            E. coli Test
+            {tr(lang, "E. coli Test", "ای کولائی ٹیسٹ")}
           </label>
           <select
             value={ecoliState}
@@ -167,34 +256,73 @@ export function SubsurfaceChannelProfile({
             }
             className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-800 focus:border-teal-600 focus:outline-none"
           >
-            <option value="auto">District Baseline</option>
-            <option value="absent">Not Detected (Safe)</option>
-            <option value="detected">Detected (Unsafe)</option>
+            <option value="auto">{tr(lang, "District Baseline", "ضلع کا بنیادی ڈیٹا")}</option>
+            <option value="absent">{tr(lang, "Not Detected (Safe)", "موجود نہیں (محفوظ)")}</option>
+            <option value="detected">{tr(lang, "Detected (Unsafe)", "موجود ہے (غیر محفوظ)")}</option>
           </select>
         </div>
+        <div>
+          <label className="block text-[11px] font-semibold text-slate-600">
+            {tr(lang, "Soil / Strata Type", "مٹی / تہہ کی قسم")}
+          </label>
+          <div className="mt-1 flex gap-1.5">
+            <select
+              value={strataType}
+              onChange={(e) =>
+                setStrataType(e.target.value as (typeof STRATA_OPTIONS)[number])
+              }
+              className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm text-slate-800 focus:border-teal-600 focus:outline-none"
+            >
+              {STRATA_OPTIONS.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => void saveBorewellLog()}
+              disabled={savingLog}
+              title={tr(lang, "Save Borewell Lithology Log", "بورویل لاگ محفوظ کریں")}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-teal-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
+            >
+              <Save size={13} />
+              {savingLog ? "..." : tr(lang, "Log", "محفوظ")}
+            </button>
+          </div>
+        </div>
       </div>
+
+      {logStatus && (
+        <p
+          className={`mt-2 rounded-lg px-3 py-2 text-xs font-medium ${
+            logStatus.ok ? "bg-emerald-50 text-emerald-800" : "bg-rose-50 text-rose-800"
+          }`}
+        >
+          {logStatus.msg}
+        </p>
+      )}
 
       {/* Recommended Drilling Depth & On-Spot Verdict */}
       <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
         <div className="rounded-xl border border-teal-200 bg-teal-50/70 p-3.5 md:col-span-2">
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-teal-800">
             <Sparkles size={14} />
-            On-Spot Drilling & Potability Recommendation
+            {tr(lang, "On-Spot Drilling & Potability Recommendation", "فوری بورنگ اور پینے کے پانی کی سفارش")}
           </div>
           <p className="mt-1.5 text-sm font-semibold text-slate-900">
             {prediction.drillingAdvice}
           </p>
           <div className="mt-2 flex flex-wrap gap-2 text-xs">
             <span className="rounded-md bg-white px-2 py-1 font-medium text-slate-700 shadow-xs">
-              Use: <strong>{prediction.useSuitability}</strong>
+              {tr(lang, "Use:", "استعمال:")} <strong>{prediction.useSuitability}</strong>
             </span>
             <span className="rounded-md bg-white px-2 py-1 font-medium text-slate-700 shadow-xs">
-              Treatment: <strong>{prediction.adjustedTreatment}</strong>
+              {tr(lang, "Treatment:", "علاج / فلٹر:")} <strong>{prediction.adjustedTreatment}</strong>
             </span>
             {prediction.targetDepthFt !== null && (
               <span className="rounded-md bg-teal-700 px-2 py-1 font-semibold text-white">
-                Adjusted Score: {prediction.adjustedPotabilityScore}/100 (
-                {prediction.adjustedStatus})
+                {tr(lang, "Adjusted Score:", "اپڈیٹڈ اسکور:")} {prediction.adjustedPotabilityScore}/100 ({prediction.adjustedStatus})
               </span>
             )}
           </div>
@@ -202,19 +330,19 @@ export function SubsurfaceChannelProfile({
 
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
           <div className="font-bold uppercase tracking-wide text-slate-600">
-            Aquifer Dynamics
+            {tr(lang, "Aquifer Dynamics", "زیرِ زمین حرکیات")}
           </div>
           <div className="mt-2 space-y-1.5 text-slate-700">
             <div className="flex justify-between">
-              <span>Recharge Index</span>
+              <span>{tr(lang, "Recharge Index", "ریچارج انڈیکس")}</span>
               <span className="font-semibold">{profile.rechargeIndex}/100</span>
             </div>
             <div className="flex justify-between">
-              <span>Depletion Pressure</span>
+              <span>{tr(lang, "Depletion Pressure", "کمی کا دباؤ")}</span>
               <span className="font-semibold">{profile.depletionPressure}/100</span>
             </div>
             <div className="flex justify-between">
-              <span>Cross-Contam. Risk</span>
+              <span>{tr(lang, "Cross-Contam. Risk", "آلودگی کے اختلاط کا خطرہ")}</span>
               <span className="font-semibold">
                 {profile.crossContaminationRisk}/100
               </span>
@@ -244,7 +372,7 @@ export function SubsurfaceChannelProfile({
       {/* Vertical Subsurface Cross-Section */}
       <div className="mt-5 space-y-2.5">
         <div className="text-xs font-bold uppercase tracking-wide text-slate-500">
-          Vertical Subsurface Cross-Section (Surface → Deep Confined)
+          {tr(lang, "Vertical Subsurface Cross-Section (Surface → Deep Confined)", "عمودی زیرِ زمین تہیں (سطح سے گہرے چینل تک)")}
         </div>
         {profile.channels.map((ch) => {
           const st = statusStyles(ch.potabilityScore);
@@ -271,12 +399,12 @@ export function SubsurfaceChannelProfile({
                     </span>
                     {isRecommended && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-teal-700 px-2 py-0.5 text-[11px] font-semibold text-white">
-                        <CheckCircle2 size={11} /> Recommended Zone
+                        <CheckCircle2 size={11} /> {tr(lang, "Recommended Zone", "تجویز کردہ زون")}
                       </span>
                     )}
                     {isMatched && (
                       <span className="rounded-full bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-white">
-                        Your Depth ({prediction.targetDepthFt} ft)
+                        {tr(lang, "Your Depth", "آپ کی گہرائی")} ({prediction.targetDepthFt} ft)
                       </span>
                     )}
                   </div>
@@ -291,7 +419,7 @@ export function SubsurfaceChannelProfile({
                   <div className="mt-3 grid grid-cols-1 gap-2 text-xs sm:grid-cols-4">
                     <div>
                       <div className="flex justify-between text-slate-600">
-                        <span>E. coli Risk</span>
+                        <span>{tr(lang, "E. coli Risk", "ای کولائی خطرہ")}</span>
                         <span className="font-semibold">{ch.ecoliRisk}%</span>
                       </div>
                       <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white">
@@ -303,7 +431,7 @@ export function SubsurfaceChannelProfile({
                     </div>
                     <div>
                       <div className="flex justify-between text-slate-600">
-                        <span>Arsenic Risk</span>
+                        <span>{tr(lang, "Arsenic Risk", "آرسینک خطرہ")}</span>
                         <span className="font-semibold">{ch.arsenicRisk}%</span>
                       </div>
                       <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white">
@@ -315,7 +443,7 @@ export function SubsurfaceChannelProfile({
                     </div>
                     <div>
                       <div className="flex justify-between text-slate-600">
-                        <span>Salinity / TDS Risk</span>
+                        <span>{tr(lang, "Salinity / TDS Risk", "نمکیات / TDS خطرہ")}</span>
                         <span className="font-semibold">{ch.salinityRisk}%</span>
                       </div>
                       <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white">
@@ -327,7 +455,7 @@ export function SubsurfaceChannelProfile({
                     </div>
                     <div className="flex items-center justify-end text-right text-slate-700">
                       <span>
-                        Treatment: <strong>{ch.recommendedTreatment}</strong>
+                        {tr(lang, "Treatment:", "علاج:")} <strong>{ch.recommendedTreatment}</strong>
                       </span>
                     </div>
                   </div>
@@ -336,7 +464,7 @@ export function SubsurfaceChannelProfile({
 
               {ch.aquitardBelowFt > 0 && (
                 <div className="flex items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-100/80 py-1 text-[11px] font-medium text-slate-600">
-                  ▬ Confining Clay / Rock Aquitard Barrier (~{ch.aquitardBelowFt} ft thick) ▬
+                  ▬ {tr(lang, "Confining Clay / Rock Aquitard Barrier", "چکنی مٹی / چٹان کی حفاظتی رکاوٹ")} (~{ch.aquitardBelowFt} ft) ▬
                 </div>
               )}
             </div>

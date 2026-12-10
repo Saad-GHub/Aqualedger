@@ -2,6 +2,7 @@
 // from nearby monitoring wells, the census and the website's Supabase forecast.
 // These are rule-of-thumb numbers for planning, not an engineering design.
 import { depthM } from "@/lib/units";
+import { predictChannelRecommendation } from "@/lib/aquifer-channels";
 import {
   areaLabel,
   communityForecastFor,
@@ -321,6 +322,20 @@ export async function buildPlan(input: PlanInput, lang: Lang): Promise<string> {
     );
   } else if (community?.averageDepthM != null) {
     lines.push("", `👥 ${t(lang, "Community readings: district average", "Logon ki readings: zile ki ausat", "لوگوں کی ریڈنگز: ضلع کی اوسط")} ${depthM(community.averageDepthM)}.`);
+  }
+
+  const channelRec = predictChannelRecommendation(district.name, {
+    depthFt: nowM * FT,
+  });
+  if (channelRec) {
+    const { profile, matchedChannel } = channelRec;
+    lines.push(
+      "",
+      `🪨 *${t(lang, "Underground Water Channel", "Zameen ke neeche paani ka channel", "زیرِ زمین پانی کا چینل")}*`,
+      `• ${t(lang, "Current zone", "Maujooda layer", "موجودہ تہہ")}: ${matchedChannel?.label ?? "—"} (${channelRec.adjustedPotabilityScore}/100 · ${channelRec.adjustedStatus})`,
+      `• ${t(lang, "Safe drinking channel", "Peene ke liye mehfooz gehraai", "پینے کے لیے محفوظ گہرائی")}: *${profile.recommendedDepthRangeFt} ft*`,
+      `• ${t(lang, "Treatment", "Safai / Filter", "صفائی / فلٹر")}: ${channelRec.adjustedTreatment}`
+    );
   }
 
   // Sizing

@@ -24,6 +24,7 @@ import {
   type CommunityWaterReport,
   type ReportReviewStatus,
 } from "@/lib/community-water-reports";
+import aquiferData from "@/data/aquifer-channels.json";
 import {
   translateAreaUr,
   translateConcernUr,
@@ -258,6 +259,14 @@ export default function DataManagementPage() {
     downloadTextFile(`aqualedger-dataset-${slug}.json`, JSON.stringify(payload, null, 2), "application/json");
   };
 
+  const handleExportAquiferChannels = () => {
+    downloadTextFile(
+      "aqualedger-aquifer-channels.json",
+      JSON.stringify(aquiferData, null, 2),
+      "application/json"
+    );
+  };
+
   const lang = useLanguage();
   return (
     <AdminOnly>
@@ -460,6 +469,14 @@ export default function DataManagementPage() {
             >
               <FileJson size={15} />
               Export JSON ({exportRows.length})
+            </button>
+            <button
+              type="button"
+              onClick={handleExportAquiferChannels}
+              className="inline-flex items-center gap-2 rounded-xl border border-teal-300 bg-teal-50 px-4 py-2.5 text-xs font-semibold text-teal-900 hover:bg-teal-100"
+            >
+              <FileJson size={15} />
+              Export Aquifer Channels (126)
             </button>
           </div>
         </div>

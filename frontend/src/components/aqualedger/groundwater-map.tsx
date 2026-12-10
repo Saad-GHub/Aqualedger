@@ -16,6 +16,7 @@ import {
   type PublicAreaSourceTrend,
 } from "@/lib/community-water-reports";
 import { computeAreaConditions, normalizeAreaName, type AreaConditionLabel } from "@/lib/depth-analytics";
+import { findAquiferProfile } from "@/lib/aquifer-channels";
 import { asFeet, asMetres, depthFt, depthM } from "@/lib/units";
 
 // "Critical / Moderate / Normal" level used by the filter pills, applied to every layer:
@@ -1432,6 +1433,15 @@ export function GroundwaterMap() {
                 <div className="rounded-lg bg-rose-50 p-2 dark:bg-rose-500/10"><dt className="text-rose-700/80 dark:text-rose-300">Arsenic / E. coli</dt><dd className="tabular mt-0.5 whitespace-nowrap text-xs font-semibold text-rose-900 dark:text-rose-200">{hoverDistrict.arsenicPct != null ? `${hoverDistrict.arsenicPct}% As` : hoverDistrict.ecoliPct != null ? `${hoverDistrict.ecoliPct}% E.coli` : "No survey"}</dd></div>
               </dl>
               <p className="mt-2 text-[11px] text-slate-500">{hoverDistrict.mouzas?.toLocaleString() ?? 0} mouzas{hoverDistrict.motorPumpPct != null ? ` · ${hoverDistrict.motorPumpPct}% motor pumps` : ""}{hoverDistrict.rainVsNormalPct != null ? ` · ${hoverDistrict.rainVsNormalPct >= 0 ? "+" : ""}${hoverDistrict.rainVsNormalPct}% rain` : ""}</p>
+              {(() => {
+                const aq = findAquiferProfile(hoverDistrict.name);
+                if (!aq) return null;
+                return (
+                  <p className="mt-1.5 rounded-lg bg-teal-50 px-2 py-1 text-[11px] font-semibold text-teal-900">
+                    Safe Channel: {aq.recommendedDepthRangeFt} ft
+                  </p>
+                );
+              })()}
             </div>
           )}
         </div>

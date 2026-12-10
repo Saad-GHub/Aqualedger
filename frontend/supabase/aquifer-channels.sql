@@ -45,14 +45,17 @@ create index if not exists idx_borewell_logs_district
 alter table public.aquifer_channel_profiles enable row level security;
 alter table public.borewell_lithology_logs enable row level security;
 
+drop policy if exists "Public read aquifer channel profiles" on public.aquifer_channel_profiles;
 create policy "Public read aquifer channel profiles"
   on public.aquifer_channel_profiles for select
   using (true);
 
+drop policy if exists "Public read borewell lithology logs" on public.borewell_lithology_logs;
 create policy "Public read borewell lithology logs"
   on public.borewell_lithology_logs for select
   using (true);
 
+drop policy if exists "Public insert borewell lithology logs" on public.borewell_lithology_logs;
 create policy "Public insert borewell lithology logs"
   on public.borewell_lithology_logs for insert
   with check (true);

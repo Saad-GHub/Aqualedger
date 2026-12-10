@@ -18,6 +18,7 @@ export default function ForecastPage() {
   const [publicTrends, setPublicTrends] = useState<PublicAreaSourceTrend[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [syncedArea, setSyncedArea] = useState<string>("");
 
   useEffect(() => {
     if (!authReady) return;
@@ -63,9 +64,10 @@ export default function ForecastPage() {
         publicTrends={publicTrends}
         isSignedIn={isSignedIn}
         loading={loading}
+        onActiveAreaChange={setSyncedArea}
       />
       <div className="mt-6">
-        <SubsurfaceChannelProfile />
+        <SubsurfaceChannelProfile externalArea={syncedArea} />
       </div>
     </>
   );

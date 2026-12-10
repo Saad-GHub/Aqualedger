@@ -33,11 +33,13 @@ import {
 import {
   aggregateSourceMonthlyDepths,
   formatDepthMetersAndFeet,
+  metersToFeet,
   normalizeAreaName,
   computeAreaDepthBenchmark,
   evaluateSourceCondition,
   forecastDepthForHorizon,
 } from "@/lib/depth-analytics";
+import { predictChannelRecommendation } from "@/lib/aquifer-channels";
 import { buildReportCodes } from "@/lib/report-display-codes";
 import { screenWaterReport } from "@/lib/water-risk-screening";
 import { depthM } from "@/lib/units";
@@ -50,6 +52,7 @@ export default function MySourcesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [demoMode, setDemoMode] = useState(false);
+  const [extraDepthByKey, setExtraDepthByKey] = useState<Record<string, number>>({});
 
   useEffect(() => {
     if (!authReady) return;
@@ -316,6 +319,40 @@ export default function MySourcesPage() {
                         </p>
                       </div>
                     </div>
+
+                    {source.currentDepth !== null && (() => {
+                      const extraFt = extraDepthByKey[source.key] ?? 0;
+                      const baseFt = Math.round(metersToFeet(source.currentDepth));
+                      const simFt = baseFt + extraFt;
+                      const sim = predictChannelRecommendation(source.address, { depthFt: simFt });
+                      if (!sim) return null;
+                      return (
+                        <div className="mt-3 rounded-xl border border-teal-100 bg-teal-50/60 p-2.5 text-[11px]">
+                          <div className="flex items-center justify-between gap-2 font-semibold text-teal-900">
+                            <span>{tr(lang, "Simulate Deepening", "گہرائی بڑھانے کا تخمینہ")}: +{extraFt} ft ({simFt} ft)</span>
+                            <span>{sim.adjustedPotabilityScore}/100</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={150}
+                            step={10}
+                            value={extraFt}
+                            onChange={(e) =>
+                              setExtraDepthByKey((prev) => ({
+                                ...prev,
+                                [source.key]: Number(e.target.value),
+                              }))
+                            }
+                            className="mt-1.5 w-full accent-teal-700"
+                          />
+                          <p className="mt-1 text-slate-700">
+                            {sim.matchedChannel?.label ?? "—"} · {sim.adjustedStatus}
+                            {sim.inConfiningBarrier ? ` (${tr(lang, "Clay Barrier", "مٹی کی رکاوٹ")})` : ""}
+                          </p>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3 text-xs text-slate-500">

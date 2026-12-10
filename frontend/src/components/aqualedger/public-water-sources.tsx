@@ -35,6 +35,7 @@ import {
 } from "@/lib/community-water-reports";
 import { formatAxisDepthMetersAndFeet, formatDepthMetersAndFeet, meanDepth, recommendAreaWaterSources } from "@/lib/depth-analytics";
 import { findDistrictIntelligence } from "@/lib/district-intelligence";
+import { findAquiferProfile } from "@/lib/aquifer-channels";
 
 const colors = ["#0d9488", "#2563eb", "#f59e0b", "#7c3aed", "#e11d48", "#0891b2"];
 
@@ -582,6 +583,15 @@ export function PublicWaterSources() {
                         {translateSourceTypeUr(lang, intel.irrigationBest.sourceType)}
                       </p>
                     )}
+                    {(() => {
+                      const aq = findAquiferProfile(area);
+                      if (!aq) return null;
+                      return (
+                        <p className="pt-1 font-medium text-teal-900">
+                          {tr(lang, "Safe Channel:", "محفوظ چینل:")} {aq.recommendedDepthRangeFt} ft
+                        </p>
+                      );
+                    })()}
                   </div>
                 </button>
               );

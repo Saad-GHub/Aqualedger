@@ -1,7 +1,5 @@
 // Turns a farmer's message (English, Roman Urdu or Urdu) into a structured request.
 // Claude does this when ANTHROPIC_API_KEY is set; a keyword parser is the free fallback.
-import Anthropic from "@anthropic-ai/sdk";
-import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { matchDistrict, districtNames, type District } from "@/lib/whatsapp/knowledge";
 import { isVocabularyWord } from "@/lib/whatsapp/analyzer";
@@ -140,32 +138,43 @@ const Extraction = z.object({
   language: z.enum(["en", "roman", "ur"]).describe("en: English, roman: Urdu/Punjabi in Latin letters, ur: Urdu script"),
 });
 
-let client: Anthropic | null = null;
-
 export function claudeEnabled() {
   return Boolean(process.env.ANTHROPIC_API_KEY);
 }
 
 async function understandWithClaude(text: string, districts: District[]): Promise<Understanding | null> {
-  client ??= new Anthropic({ timeout: 20_000, maxRetries: 1 });
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) return null;
   const system = [
     "You read short WhatsApp messages from Pakistani farmers to AquaLedger, a groundwater depth service.",
     "Messages may be English, Roman Urdu, Urdu script or Punjabi, often from a voice note transcript with spelling mistakes.",
-    "Extract what the user wants. Map any town, tehsil or city to the census district that contains it, using exactly one name from this list:",
+    "Return ONLY valid JSON matching: {\"intent\":\"area_info|report_reading|help|other\",\"district\":string|null,\"places\":string[],\"depth_value\":number|null,\"depth_unit\":\"ft|m|null\",\"source_type\":\"Tube well|Borehole|Hand pump|Open well|null\",\"language\":\"en|roman|ur\"}.",
+    "Map any town, tehsil or city to the census district that contains it, using exactly one name from this list:",
     districtNames(districts),
     "If no place is mentioned, district is null. Do not guess a place.",
   ].join("\n");
-  const response = await client.beta.messages.parse({
-    model: process.env.ANTHROPIC_MODEL || "claude-opus-5-5",
-    max_tokens: 2048,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
-    system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
-    output_config: { effort: "low", format: zodOutputFormat(Extraction) },
-    messages: [{ role: "user", content: text }],
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": apiKey,
+      "anthropic-version": "2023-06-01",
+    },
+    body: JSON.stringify({
+      model: process.env.ANTHROPIC_MODEL || "claude-3-5-haiku-latest",
+      max_tokens: 512,
+      system,
+      messages: [{ role: "user", content: text }],
+    }),
   });
-  if (response.stop_reason === "refusal" || !response.parsed_output) return null;
-  const out = response.parsed_output;
+  if (!res.ok) throw new Error(`Claude API ${res.status}`);
+  const data = (await res.json()) as { content?: Array<{ type?: string; text?: string }> };
+  const rawText = data.content?.find((c) => c.type === "text")?.text ?? "";
+  const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+  if (!jsonMatch) return null;
+  const parsed = Extraction.safeParse(JSON.parse(jsonMatch[0]));
+  if (!parsed.success) return null;
+  const out = parsed.data;
   const district =
     (out.district && (districts.find((d) => d.name.toLowerCase() === out.district!.toLowerCase()) ?? matchDistrict(out.district, districts))) ||
     null;
@@ -208,8 +217,7 @@ async function understandAny(text: string, districts: District[]): Promise<Under
       sourceType: ai.sourceType ?? rules.sourceType,
     };
   } catch (error) {
-    if (error instanceof Anthropic.APIError) console.warn(`[whatsapp] Claude API ${error.status}:`, error.message);
-    else console.warn("[whatsapp] Claude unavailable, using keyword parser:", error);
+    console.warn("[whatsapp] Claude unavailable, using keyword parser:", error);
     return rules;
   }
 }

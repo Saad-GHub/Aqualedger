@@ -29,6 +29,8 @@ import {
   formatDepthMetersAndFeet,
   type DepthForecastInput,
 } from "@/lib/depth-analytics";
+import aquiferData from "@/data/aquifer-channels.json";
+import type { DistrictAquiferProfile } from "@/lib/aquifer-channels";
 import {
   translateAreaUr,
   translateDepthUnitsUr,
@@ -416,6 +418,38 @@ function MonitoringDashboard() {
           </div>
         </Panel>
       </div>
+
+      <Panel
+        title={tr(lang, "Aquifer Cross-Contamination & Depletion Watchlist", "زیرِ زمین چینلز کی آلودگی اور کمی کی واچ لسٹ")}
+        description={tr(lang, "Districts with elevated extraction pressure (>=50) or cross-contamination risk (>=45) between shallow and deep channels.", "وہ اضلاع جہاں اوپری اور گہرے چینلز کے درمیان آلودگی کے اختلاط یا زیادہ اخراج کا خطرہ ہے۔")}
+      >
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 text-slate-500">
+                <th className="py-2 pr-3 font-semibold">{tr(lang, "District", "ضلع")}</th>
+                <th className="py-2 pr-3 font-semibold">{tr(lang, "Safe Zone", "محفوظ گہرائی")}</th>
+                <th className="py-2 pr-3 font-semibold">{tr(lang, "Depletion Pressure", "کمی کا دباؤ")}</th>
+                <th className="py-2 font-semibold">{tr(lang, "Cross-Contam. Risk", "اختلاط کا خطرہ")}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {Object.values(aquiferData as Record<string, DistrictAquiferProfile>)
+                .filter((p) => p.depletionPressure >= 50 || p.crossContaminationRisk >= 45)
+                .sort((a, b) => b.crossContaminationRisk + b.depletionPressure - (a.crossContaminationRisk + a.depletionPressure))
+                .slice(0, 10)
+                .map((p) => (
+                  <tr key={p.district}>
+                    <td className="py-2 pr-3 font-semibold text-slate-900">{p.district}</td>
+                    <td className="py-2 pr-3 text-teal-800">{p.recommendedDepthRangeFt} ft</td>
+                    <td className="py-2 pr-3 font-semibold text-amber-700">{p.depletionPressure}/100</td>
+                    <td className="py-2 font-semibold text-rose-700">{p.crossContaminationRisk}/100</td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
     </>
   );
 }

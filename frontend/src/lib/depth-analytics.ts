@@ -1,5 +1,6 @@
 import type { PublicAreaSourceTrend } from "@/lib/community-water-reports";
 import type { WaterRiskFlag } from "@/lib/water-risk-screening";
+import { findAquiferProfile, matchChannelByDepth } from "@/lib/aquifer-channels";
 import waterLevelByYear from "@/data/punjab-water-level-by-year.json";
 
 const REGIONAL_PRIOR_SLOPE_PER_MONTH =
@@ -909,12 +910,43 @@ export function forecastDepthForHorizon(
   points: MonthlyDepthPoint[],
   horizonMonths: number,
   anchorDepthOverride?: number | null,
-  sourceType?: string
+  sourceType?: string,
+  areaOrAddress?: string
 ): SourceDepthProjection | null {
   const fit = fitLinearDepthTrend(points, horizonMonths, 2, 1, 0.05, anchorDepthOverride, sourceType);
   if (!fit) return null;
+
+  let adjustedSlope = fit.slopePerMonth;
+  let adjustedProjectedDepth = fit.projectedDepth;
+  let adjustedProjectedChange = fit.projectedChange;
+
+  if (areaOrAddress) {
+    const profile = findAquiferProfile(areaOrAddress);
+    if (profile) {
+      // Hydrogeological modifier: net depletion vs recharge pressure + confined head-loss sensitivity
+      const stressFactor = Math.max(
+        0.85,
+        Math.min(1.25, 1 + (profile.depletionPressure - profile.rechargeIndex) / 400)
+      );
+      const latestM = points.at(-1)?.depth ?? anchorDepthOverride ?? fit.projectedDepth;
+      const curMatch = matchChannelByDepth(profile, metersToFeet(latestM));
+      const confinedFactor =
+        curMatch.channel?.layerId === "deep_confined" && fit.slopePerMonth > 0 ? 1.08 : 1.0;
+
+      const combinedFactor = stressFactor * confinedFactor;
+      adjustedSlope = Number((fit.slopePerMonth * combinedFactor).toFixed(4));
+      adjustedProjectedChange = Number((fit.projectedChange * combinedFactor).toFixed(2));
+      adjustedProjectedDepth = Number(
+        Math.max(0.1, latestM + adjustedProjectedChange).toFixed(2)
+      );
+    }
+  }
+
   return {
     ...fit,
+    slopePerMonth: adjustedSlope,
+    projectedDepth: adjustedProjectedDepth,
+    projectedChange: adjustedProjectedChange,
     horizonMonths,
     monthlyPoints: points,
   };
@@ -1010,6 +1042,7 @@ export function evaluateSourceCondition(params: {
   areaBenchmark: AreaDepthBenchmark;
   riskLevel?: string;
   flags?: WaterRiskFlag[];
+  areaOrAddress?: string;
 }): SourceConditionEvaluation {
   const {
     currentDepthM,
@@ -1019,6 +1052,7 @@ export function evaluateSourceCondition(params: {
     areaBenchmark,
     riskLevel,
     flags = [],
+    areaOrAddress,
   } = params;
 
   const referenceAvg = areaBenchmark.sameSourceAverageM ?? areaBenchmark.averageDepthM;
@@ -1042,13 +1076,36 @@ export function evaluateSourceCondition(params: {
   const isDeepCritical = currentDepthM !== null && currentDepthM >= 18;
   const isDeepModerate = currentDepthM !== null && currentDepthM >= 10;
 
+  const channelShift =
+    areaOrAddress && currentDepthM !== null
+      ? analyzeDepthChannelShift(areaOrAddress, currentDepthM, projectedDepthM)
+      : null;
+  const hasChannelUnsafe =
+    channelShift !== null &&
+    (channelShift.currentPotability < 45 || channelShift.currentInBarrier);
+  const hasChannelModerate =
+    channelShift !== null &&
+    (channelShift.currentPotability < 70 || channelShift.channelShifted);
+
   let conditionLabel: SourceConditionEvaluation["conditionLabel"] = "Normal";
   let conditionTone: SourceConditionEvaluation["conditionTone"] = "teal";
 
-  if (isFastDecline || (isMuchDeeperThanArea && isModerateDecline) || hasHealthRisk || isDeepCritical) {
+  if (
+    isFastDecline ||
+    (isMuchDeeperThanArea && isModerateDecline) ||
+    hasHealthRisk ||
+    isDeepCritical ||
+    hasChannelUnsafe
+  ) {
     conditionLabel = "Critical";
     conditionTone = "red";
-  } else if (isModerateDecline || isDeeperThanArea || hasQualityWatch || isDeepModerate) {
+  } else if (
+    isModerateDecline ||
+    isDeeperThanArea ||
+    hasQualityWatch ||
+    isDeepModerate ||
+    hasChannelModerate
+  ) {
     conditionLabel = "Moderate";
     conditionTone = "amber";
   }
@@ -1323,7 +1380,17 @@ export function recommendAreaWaterSources(
     };
   }
 
-  // 1. Household / Aam User score: lower risk is best, accessible depth + higher evidence help
+  // 1. Household / Aam User score: lower risk is best, accessible depth + channel potability + higher evidence help
+  const areaAquifer = findAquiferProfile(areaKey);
+  const channelRiskAdjustment = (avgDepthM: number | null) => {
+    if (!areaAquifer || avgDepthM === null) return 0;
+    const match = matchChannelByDepth(areaAquifer, metersToFeet(avgDepthM));
+    if (!match.channel) return 0;
+    const potabilityDelta = (70 - match.channel.potabilityScore) / 100 * 0.45;
+    const barrierPenalty = match.inConfiningBarrier ? 0.35 : 0;
+    return potabilityDelta + barrierPenalty;
+  };
+
   const householdScored = [...sourceBreakdown].sort((a, b) => {
     const riskA = a.weightedRiskScore ?? 1.25;
     const riskB = b.weightedRiskScore ?? 1.25;
@@ -1339,8 +1406,18 @@ export function recommendAreaWaterSources(
     )
       ? -0.15
       : 0;
-    const scoreA = riskA + depthPenaltyA + domesticBonusA - Math.min(a.reportCount, 5) * 0.03;
-    const scoreB = riskB + depthPenaltyB + domesticBonusB - Math.min(b.reportCount, 5) * 0.03;
+    const scoreA =
+      riskA +
+      depthPenaltyA +
+      domesticBonusA +
+      channelRiskAdjustment(a.averageDepthM) -
+      Math.min(a.reportCount, 5) * 0.03;
+    const scoreB =
+      riskB +
+      depthPenaltyB +
+      domesticBonusB +
+      channelRiskAdjustment(b.averageDepthM) -
+      Math.min(b.reportCount, 5) * 0.03;
     return scoreA - scoreB;
   });
 
@@ -1402,5 +1479,68 @@ export function recommendAreaWaterSources(
     sourceBreakdown,
     householdBest,
     irrigationBest,
+  };
+}
+
+export type DepthChannelShift = {
+  district: string;
+  currentDepthFt: number;
+  projectedDepthFt: number;
+  currentChannelLabel: string;
+  currentPotability: number;
+  currentInBarrier: boolean;
+  projectedChannelLabel: string;
+  projectedPotability: number;
+  projectedInBarrier: boolean;
+  channelShifted: boolean;
+  recommendedDepthRangeFt: string;
+  summary: string;
+};
+
+/**
+ * Evaluates which underground water channel a current & projected depth sit in,
+ * and warns if water-table decline pushes the source across a channel or barrier.
+ */
+export function analyzeDepthChannelShift(
+  areaOrAddress: string,
+  currentDepthM: number | null,
+  projectedDepthM: number | null
+): DepthChannelShift | null {
+  const profile = findAquiferProfile(areaOrAddress);
+  if (!profile || currentDepthM === null) return null;
+
+  const currentFt = Number(metersToFeet(currentDepthM).toFixed(1));
+  const projectedFt = Number(
+    metersToFeet(projectedDepthM ?? currentDepthM).toFixed(1)
+  );
+
+  const cur = matchChannelByDepth(profile, currentFt);
+  const proj = matchChannelByDepth(profile, projectedFt);
+  if (!cur.channel || !proj.channel) return null;
+
+  const channelShifted =
+    cur.channel.layerId !== proj.channel.layerId ||
+    cur.inConfiningBarrier !== proj.inConfiningBarrier;
+
+  let summary = `Currently tapping ${cur.channel.label} (${cur.channel.depthMinFt}–${cur.channel.depthMaxFt} ft, Potability ${cur.channel.potabilityScore}/100).`;
+  if (cur.inConfiningBarrier) {
+    summary = `Current depth (${currentFt} ft) lies in a confining clay/rock barrier; safe zone is ${profile.recommendedDepthRangeFt} ft.`;
+  } else if (channelShifted) {
+    summary = `Projected decline (${currentFt} ft → ${projectedFt} ft) shifts from ${cur.channel.label} (${cur.channel.potabilityScore}/100) toward ${proj.channel.label} (${proj.channel.potabilityScore}/100).`;
+  }
+
+  return {
+    district: profile.district,
+    currentDepthFt: currentFt,
+    projectedDepthFt: projectedFt,
+    currentChannelLabel: cur.channel.label,
+    currentPotability: cur.channel.potabilityScore,
+    currentInBarrier: cur.inConfiningBarrier,
+    projectedChannelLabel: proj.channel.label,
+    projectedPotability: proj.channel.potabilityScore,
+    projectedInBarrier: proj.inConfiningBarrier,
+    channelShifted,
+    recommendedDepthRangeFt: profile.recommendedDepthRangeFt,
+    summary,
   };
 }
